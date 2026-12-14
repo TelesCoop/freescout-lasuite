@@ -42,6 +42,16 @@ $app->make("log")->debug(
     "e2e-log-probe-" . PHP_SAPI . " " . str_repeat("x", 4096) . " end-of-entry",
     ["exception" => new Exception("e2e-log-probe-exception")]
 );'
+# Restarts the queue several times a second, as FreeScout does on each of the activations of modules in a row.
+# shellcheck disable=SC2016 # $app belongs to the PHP code.
+QUEUE_RESTARTS_PROBE='<?php
+require "/var/www/html/vendor/autoload.php";
+$app = require "/var/www/html/bootstrap/app.php";
+$app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+for ($i = 0; $i < 12; $i++) {
+    Helper::queueWorkerRestart();
+    usleep(700000);
+}'
 # Receives an email as the fetch command does, without IMAP server, in a new mailbox: prints the mailbox and the
 # conversation ids. Read from the standard input, the script has no file which route() could build URLs from.
 # shellcheck disable=SC2016 # $app and the others belong to the PHP code.
@@ -285,6 +295,16 @@ assert_laravel_logs_reach_the_container_output() {
     fi
 }
 
+# Each restart stops the worker soon after its start: supervisord must not take a row of them for failed starts, after
+# which it would stop the container.
+assert_worker_survives_queue_restarts() {
+    docker exec -i "${APP_CONTAINER}" php <<<"${QUEUE_RESTARTS_PROBE}" || fail "the queue could not be restarted"
+    # Longer than the backoffs of supervisord before it gives a program up.
+    sleep 15
+    app_running || fail "${APP_CONTAINER} stopped after restarts of the queue in a row (the worker went FATAL)"
+    wait_until "queue:work" program_running 'queue:work'
+}
+
 fetch_modules_csrf_token() {
     local modules_page csrf_token
     modules_page=$(curl -fsS -b "${COOKIE_JAR}" "${APP_URL}/modules/list")
@@ -409,6 +429,7 @@ assert_runs_unprivileged
 assert_modules_installed
 assert_hardened
 assert_laravel_logs_reach_the_container_output
+assert_worker_survives_queue_restarts
 assert_modules_activate
 assert_pages_render_with_the_modules
 assert_module_installs_like_the_interface

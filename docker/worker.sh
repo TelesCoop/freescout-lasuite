@@ -8,6 +8,10 @@ if [ -z "${app_key}" ]; then
 fi
 worker_identifier=$(printf '%s' "${app_key}" | md5sum | cut -d' ' -f1)
 
+# FreeScout stops the worker to restart it, as on each activation of a module: past the startsecs of supervisord, the
+# stop counts as a restart, not as a failed start, three of which in a row stop the container.
+sleep 2
+
 exec php /var/www/html/artisan queue:work \
     --queue="emails,default,${worker_identifier}" \
     --sleep=5 \
