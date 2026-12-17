@@ -192,8 +192,15 @@ start_app() {
     wait_until "the login page" login_page_ready
 }
 
+# Once active, the Focus module redirects the dashboard to its own page; logged out, both lead to the login form.
+assert_home_page_opens() {
+    local moment="$1" home_page
+    home_page=$(curl -sS -L -o /dev/null -w '%{http_code} %{url_effective}' -b "${COOKIE_JAR}" "${APP_URL}/")
+    [[ "${home_page}" == '200 '* && "${home_page}" != */login* ]] || fail "GET / ${moment} led to ${home_page}"
+}
+
 assert_admin_can_log_in() {
-    local login_page csrf_token dashboard_status
+    local login_page csrf_token
     rm -f "${COOKIE_JAR}"
     login_page=$(curl -fsS -c "${COOKIE_JAR}" "${APP_URL}/login")
     grep -q 'name="password"' <<<"${login_page}" || fail "login form not rendered"
@@ -205,8 +212,7 @@ assert_admin_can_log_in() {
         --data-urlencode "email=${ADMIN_EMAIL}" \
         --data-urlencode "password=${ADMIN_PASS}" \
         "${APP_URL}/login"
-    dashboard_status=$(curl -sS -o /dev/null -w '%{http_code}' -b "${COOKIE_JAR}" "${APP_URL}/")
-    [ "${dashboard_status}" = 200 ] || fail "GET / after login returned ${dashboard_status}"
+    assert_home_page_opens 'after login'
 }
 
 assert_runs_unprivileged() {
@@ -327,15 +333,14 @@ activate_module() {
 
 # Activation clears the caches and regenerates the JS/CSS builds, so it exercises every path left writable.
 assert_modules_activate() {
-    local module_aliases module_alias csrf_token dashboard_status
+    local module_aliases module_alias csrf_token
     module_aliases=$(docker exec "${APP_CONTAINER}" module-aliases /var/www/html/Modules | cut -f2)
     [ -n "${module_aliases}" ] || fail "no module in the image"
     csrf_token=$(fetch_modules_csrf_token)
     for module_alias in ${module_aliases}; do
         activate_module "${module_alias}" "${csrf_token}"
     done
-    dashboard_status=$(curl -sS -o /dev/null -w '%{http_code}' -b "${COOKIE_JAR}" "${APP_URL}/")
-    [ "${dashboard_status}" = 200 ] || fail "GET / after the modules activation returned ${dashboard_status}"
+    assert_home_page_opens 'after the modules activation'
 }
 
 # The module tests run on PHP 8.3: the image, on PHP 8.5, may deprecate a use of theirs, which FreeScout turns into a
